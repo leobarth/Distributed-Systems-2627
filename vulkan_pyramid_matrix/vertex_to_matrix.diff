@@ -1,0 +1,463 @@
+diff -ruN vulkan_pyramid_vertex/CMakeLists.txt vulkan_pyramid_matrix/CMakeLists.txt
+--- vulkan_pyramid_vertex/CMakeLists.txt	2026-11-24 11:07:06.903999221 +0100
++++ vulkan_pyramid_matrix/CMakeLists.txt	2026-11-24 11:15:05.799518555 +0100
+@@ -46,6 +46,9 @@
+ add_executable(pyramid main.c)
+ add_dependencies(pyramid shaders)
+ target_link_libraries(pyramid PRIVATE Vulkan::Vulkan glfw)
++if(UNIX AND NOT APPLE)
++  target_link_libraries(pyramid PRIVATE m)   # libm for cosf/sinf on Linux
++endif()
+ target_compile_definitions(pyramid PRIVATE SHADER_DIR="${SHADER_DIR}")
+ 
+ if(APPLE)
+diff -ruN vulkan_pyramid_vertex/compute_to_vertex.diff vulkan_pyramid_matrix/compute_to_vertex.diff
+--- vulkan_pyramid_vertex/compute_to_vertex.diff	2026-11-24 11:07:06.910785470 +0100
++++ vulkan_pyramid_matrix/compute_to_vertex.diff	1970-01-01 01:00:00.000000000 +0100
+@@ -1,298 +0,0 @@
+-diff -ruN vulkan_pyramid/CMakeLists.txt vulkan_pyramid_vertex/CMakeLists.txt
+---- vulkan_pyramid/CMakeLists.txt	2026-11-24 10:30:51.743819671 +0100
+-+++ vulkan_pyramid_vertex/CMakeLists.txt	2026-11-24 11:07:06.903999221 +0100
+-@@ -37,7 +37,6 @@
+-   list(APPEND SPV_FILES "${SHADER_DIR}/${out}")
+- endmacro()
+- 
+--add_shader(compute.comp compute.spv)
+- add_shader(shader.vert  vert.spv)
+- add_shader(shader.frag  frag.spv)
+- 
+-diff -ruN vulkan_pyramid/compute.comp vulkan_pyramid_vertex/compute.comp
+---- vulkan_pyramid/compute.comp	2026-11-24 10:28:23.867686417 +0100
+-+++ vulkan_pyramid_vertex/compute.comp	1970-01-01 01:00:00.000000000 +0100
+-@@ -1,56 +0,0 @@
+--#version 450
+--// COMPUTE SHADER: generates the 18 vertices of a pyramid and rotates them.
+--// Runs once per frame, writes the result into the storage buffer that the
+--// vertex shader reads.
+--
+--layout(local_size_x = 32) in;
+--
+--struct Vertex { vec4 pos; vec4 color; };
+--layout(set = 0, binding = 0) buffer Vertices { Vertex v[]; };
+--
+--layout(push_constant) uniform Push {
+--    float angle;   // rotation angle in radians, changes every frame
+--    float aspect;  // window width / height
+--} pc;
+--
+--// Pyramid: corner 0 is the apex, corners 1..4 form the square base.
+--const vec3 CORNER[5] = vec3[](
+--    vec3( 0.0,  1.0,  0.0),
+--    vec3(-1.0, -1.0, -1.0),
+--    vec3( 1.0, -1.0, -1.0),
+--    vec3( 1.0, -1.0,  1.0),
+--    vec3(-1.0, -1.0,  1.0));
+--
+--// 6 faces x 3 vertices = 18 vertices (4 sides + 2 triangles for the base).
+--const int INDEX[18] = int[](
+--    0, 1, 2,   0, 2, 3,   0, 3, 4,   0, 4, 1,
+--    1, 4, 3,   1, 3, 2);
+--
+--const vec3 FACE_COLOR[6] = vec3[](
+--    vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1),
+--    vec3(1, 1, 0), vec3(1, 0, 1), vec3(0, 1, 1));
+--
+--void main() {
+--    uint i = gl_GlobalInvocationID.x;
+--    if (i >= 18) return;
+--
+--    vec3 p = CORNER[INDEX[i]];
+--
+--    // 1) Spin around the Y axis.
+--    float c = cos(pc.angle), s = sin(pc.angle);
+--    p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+--
+--    // 2) Tilt around the X axis so we look at it slightly from above.
+--    float tc = cos(0.4), ts = sin(0.4);
+--    p = vec3(p.x, tc * p.y - ts * p.z, ts * p.y + tc * p.z);
+--
+--    // 3) Perspective projection. Camera sits 6 units in front of the object,
+--    //    so view depth d = p.z + 6 is always positive.
+--    //    Clip position = (x*f/aspect, -y*f, z, w) with w = d, which the
+--    //    hardware divides by w. Depth z_ndc = (d - 4) / d lies in [0,1] and
+--    //    grows with distance, which the depth test needs.
+--    float d = p.z + 6.0;
+--    float f = 4.0;
+--    v[i].pos   = vec4(p.x * f / pc.aspect, -p.y * f, d - 4.0, d);
+--    v[i].color = vec4(FACE_COLOR[i / 3], 1.0);
+--}
+-diff -ruN vulkan_pyramid/main.c vulkan_pyramid_vertex/main.c
+---- vulkan_pyramid/main.c	2026-11-24 10:30:48.383819471 +0100
+-+++ vulkan_pyramid_vertex/main.c	2026-11-24 11:07:01.032065031 +0100
+-@@ -1,8 +1,7 @@
+--// Minimal Vulkan example: a COMPUTE shader rotates a pyramid every frame,
+--// and GRAPHICS shaders draw the result. Both share one storage buffer.
+-+// Minimal Vulkan example: a vertex shader rotates a pyramid every frame.
+-+// The pyramid's geometry lives in the shader, so there are no vertex buffers.
+- //
+- // Build:
+--//   glslc compute.comp -o compute.spv
+- //   glslc shader.vert  -o vert.spv
+- //   glslc shader.frag  -o frag.spv
+- //   gcc main.c -o pyramid -lvulkan -lglfw
+-@@ -23,7 +22,7 @@
+- 
+- #define WIDTH 800
+- #define HEIGHT 600
+--#define VERTEX_COUNT 18   // must match compute.comp
+-+#define VERTEX_COUNT 18   // must match shader.vert
+- 
+- #define CHECK(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) {          \
+-     fprintf(stderr, "%s -> VkResult %d (line %d)\n", #call, r_, __LINE__);      \
+-@@ -240,103 +239,17 @@
+-     VkImageView depthView;
+-     CHECK(vkCreateImageView(dev, &dviewInfo, NULL, &depthView));
+- 
+--    // ---------- The shared storage buffer: the compute shader writes it, the vertex shader reads it ----------
+--    VkBufferCreateInfo bufInfo = {
+--        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+--        .size = VERTEX_COUNT * 2 * 4 * sizeof(float),  // per vertex: pos (vec4) + color (vec4)
+--        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+--        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+--    };
+--    VkBuffer vbuf;
+--    CHECK(vkCreateBuffer(dev, &bufInfo, NULL, &vbuf));
+--    vkGetBufferMemoryRequirements(dev, vbuf, &req);
+--    alloc.allocationSize = req.size;
+--    alloc.memoryTypeIndex = find_memory_type(phys, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+--    VkDeviceMemory vmem;
+--    CHECK(vkAllocateMemory(dev, &alloc, NULL, &vmem));
+--    CHECK(vkBindBufferMemory(dev, vbuf, vmem, 0));
+--
+--    // ---------- Descriptors: one storage buffer, used by compute and vertex stages ----------
+--    VkDescriptorSetLayoutBinding binding = {
+--        .binding = 0,
+--        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+--        .descriptorCount = 1,
+--        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT,
+--    };
+--    VkDescriptorSetLayoutCreateInfo dslInfo = {
+--        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+--        .bindingCount = 1,
+--        .pBindings = &binding,
+--    };
+--    VkDescriptorSetLayout setLayout;
+--    CHECK(vkCreateDescriptorSetLayout(dev, &dslInfo, NULL, &setLayout));
+--
+--    VkDescriptorPoolSize poolSize = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 };
+--    VkDescriptorPoolCreateInfo poolInfo = {
+--        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+--        .maxSets = 1,
+--        .poolSizeCount = 1,
+--        .pPoolSizes = &poolSize,
+--    };
+--    VkDescriptorPool pool;
+--    CHECK(vkCreateDescriptorPool(dev, &poolInfo, NULL, &pool));
+--
+--    VkDescriptorSetAllocateInfo setAlloc = {
+--        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+--        .descriptorPool = pool,
+--        .descriptorSetCount = 1,
+--        .pSetLayouts = &setLayout,
+--    };
+--    VkDescriptorSet set;
+--    CHECK(vkAllocateDescriptorSets(dev, &setAlloc, &set));
+--
+--    VkDescriptorBufferInfo bufDesc = { vbuf, 0, VK_WHOLE_SIZE };
+--    VkWriteDescriptorSet write = {
+--        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+--        .dstSet = set,
+--        .dstBinding = 0,
+--        .descriptorCount = 1,
+--        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+--        .pBufferInfo = &bufDesc,
+--    };
+--    vkUpdateDescriptorSets(dev, 1, &write, 0, NULL);
+--
+--    // ---------- Pipeline layouts ----------
+--    // The compute layout also carries push constants (angle and aspect ratio).
+--    VkPushConstantRange pushRange = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 2 * sizeof(float) };
+--    VkPipelineLayoutCreateInfo compLayoutInfo = {
+-+    // ---------- Pipeline layout ----------
+-+    // Push constants (angle and aspect ratio) are read by the vertex shader.
+-+    VkPushConstantRange pushRange = { VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float) };
+-+    VkPipelineLayoutCreateInfo gfxLayoutInfo = {
+-         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+--        .setLayoutCount = 1,
+--        .pSetLayouts = &setLayout,
+-         .pushConstantRangeCount = 1,
+-         .pPushConstantRanges = &pushRange,
+-     };
+--    VkPipelineLayout compLayout;
+--    CHECK(vkCreatePipelineLayout(dev, &compLayoutInfo, NULL, &compLayout));
+--
+--    VkPipelineLayoutCreateInfo gfxLayoutInfo = {
+--        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+--        .setLayoutCount = 1,
+--        .pSetLayouts = &setLayout,
+--    };
+-     VkPipelineLayout gfxLayout;
+-     CHECK(vkCreatePipelineLayout(dev, &gfxLayoutInfo, NULL, &gfxLayout));
+- 
+--    // ---------- Compute pipeline ----------
+--    VkShaderModule compMod = load_shader(dev, SHADER_DIR "/compute.spv");
+--    VkComputePipelineCreateInfo cpInfo = {
+--        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+--        .stage = {
+--            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+--            .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+--            .module = compMod,
+--            .pName = "main",
+--        },
+--        .layout = compLayout,
+--    };
+--    VkPipeline compPipe;
+--    CHECK(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpInfo, NULL, &compPipe));
+--
+-     // ---------- Render pass: one color attachment (swapchain) and one depth attachment ----------
+-     VkAttachmentDescription att[2] = {
+-         {
+-@@ -524,24 +437,7 @@
+-         };
+-         vkBeginCommandBuffer(cmd, &beginInfo);
+- 
+--        // (1) COMPUTE: rotate and project the 18 vertices into the storage buffer.
+--        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, compPipe);
+--        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, compLayout, 0, 1, &set, 0, NULL);
+--        vkCmdPushConstants(cmd, compLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), push);
+--        vkCmdDispatch(cmd, 1, 1, 1);   // one workgroup of 32 invocations, 18 of them do work
+--
+--        // (2) BARRIER: make the compute shader's writes visible to the vertex shader.
+--        VkMemoryBarrier memBarrier = {
+--            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+--            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+--            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+--        };
+--        vkCmdPipelineBarrier(cmd,
+--            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+--            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+--            0, 1, &memBarrier, 0, NULL, 0, NULL);
+--
+--        // (3) GRAPHICS: draw the pyramid using the data the compute shader wrote.
+-+        // Draw the pyramid. The vertex shader rotates it using the push constants.
+-         VkRenderPassBeginInfo rpBegin = {
+-             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+-             .renderPass = renderPass,
+-@@ -552,7 +448,7 @@
+-         };
+-         vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+-         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gfxPipe);
+--        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gfxLayout, 0, 1, &set, 0, NULL);
+-+        vkCmdPushConstants(cmd, gfxLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push);
+-         vkCmdDraw(cmd, VERTEX_COUNT, 1, 0, 0);
+-         vkCmdEndRenderPass(cmd);
+- 
+-diff -ruN vulkan_pyramid/shader.vert vulkan_pyramid_vertex/shader.vert
+---- vulkan_pyramid/shader.vert	2026-11-24 10:28:24.755686470 +0100
+-+++ vulkan_pyramid_vertex/shader.vert	2026-11-24 11:07:05.044344862 +0100
+-@@ -1,13 +1,51 @@
+- #version 450
+--// GRAPHICS SHADER (vertex stage): no vertex buffers. It reads the positions
+--// the compute shader already rotated and projected.
+-+// VERTEX SHADER: generates the 18 vertices of a pyramid, rotates them and projects them.
+-+// Runs once per vertex. The rotation angle and aspect ratio come from push constants.
+- 
+--struct Vertex { vec4 pos; vec4 color; };
+--layout(set = 0, binding = 0) readonly buffer Vertices { Vertex v[]; };
+-+layout(push_constant) uniform Push {
+-+    float angle;   // rotation angle in radians, changes every frame
+-+    float aspect;  // window width / height
+-+} pc;
+- 
+- layout(location = 0) out vec4 fragColor;
+- 
+-+// Pyramid: corner 0 is the apex, corners 1..4 form the square base.
+-+const vec3 CORNER[5] = vec3[](
+-+    vec3( 0.0,  1.0,  0.0),
+-+    vec3(-1.0, -1.0, -1.0),
+-+    vec3( 1.0, -1.0, -1.0),
+-+    vec3( 1.0, -1.0,  1.0),
+-+    vec3(-1.0, -1.0,  1.0));
+-+
+-+// 6 faces x 3 vertices = 18 vertices (4 sides + 2 triangles for the base).
+-+const int INDEX[18] = int[](
+-+    0, 1, 2,   0, 2, 3,   0, 3, 4,   0, 4, 1,
+-+    1, 4, 3,   1, 3, 2);
+-+
+-+const vec3 FACE_COLOR[6] = vec3[](
+-+    vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1),
+-+    vec3(1, 1, 0), vec3(1, 0, 1), vec3(0, 1, 1));
+-+
+- void main() {
+--    gl_Position = v[gl_VertexIndex].pos;
+--    fragColor   = v[gl_VertexIndex].color;
+-+    uint i = gl_VertexIndex;
+-+
+-+    vec3 p = CORNER[INDEX[i]];
+-+
+-+    // 1) Spin around the Y axis.
+-+    float c = cos(pc.angle), s = sin(pc.angle);
+-+    p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+-+
+-+    // 2) Tilt around the X axis so we look at it slightly from above.
+-+    float tc = cos(0.4), ts = sin(0.4);
+-+    p = vec3(p.x, tc * p.y - ts * p.z, ts * p.y + tc * p.z);
+-+
+-+    // 3) Perspective projection. Camera sits 6 units in front of the object,
+-+    //    so view depth d = p.z + 6 is always positive.
+-+    //    Clip position = (x*f/aspect, -y*f, z, w) with w = d, which the
+-+    //    hardware divides by w. Depth z_ndc = (d - 4) / d lies in [0,1] and
+-+    //    grows with distance, which the depth test needs.
+-+    float d = p.z + 6.0;
+-+    float f = 4.0;
+-+    gl_Position = vec4(p.x * f / pc.aspect, -p.y * f, d - 4.0, d);
+-+    fragColor   = vec4(FACE_COLOR[i / 3], 1.0);
+- }
+diff -ruN vulkan_pyramid_vertex/main.c vulkan_pyramid_matrix/main.c
+--- vulkan_pyramid_vertex/main.c	2026-11-24 11:07:01.032065031 +0100
++++ vulkan_pyramid_matrix/main.c	2026-11-24 11:14:55.526427239 +0100
+@@ -1,4 +1,5 @@
+-// Minimal Vulkan example: a vertex shader rotates a pyramid every frame.
++// Minimal Vulkan example: the CPU builds one 4x4 model-view-projection matrix
++// per frame, and the vertex shader multiplies each vertex by it.
+ // The pyramid's geometry lives in the shader, so there are no vertex buffers.
+ //
+ // Build:
+@@ -10,6 +11,7 @@
+ 
+ #define GLFW_INCLUDE_VULKAN
+ #include <GLFW/glfw3.h>
++#include <math.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -64,6 +66,46 @@
+     exit(1);
+ }
+ 
++// ---------- Tiny 4x4 matrix helpers (column-major, like GLSL) ----------
++// Element (row, col) of a matrix m is m[col * 4 + row].
++
++// out = a * b
++static void mat4_mul(float out[16], const float a[16], const float b[16]) {
++    float r[16];
++    for (int col = 0; col < 4; col++)
++        for (int row = 0; row < 4; row++) {
++            float sum = 0.0f;
++            for (int k = 0; k < 4; k++) sum += a[k * 4 + row] * b[col * 4 + k];
++            r[col * 4 + row] = sum;
++        }
++    memcpy(out, r, sizeof(r));
++}
++
++// Builds mvp = projection * view * model for the spinning, tilted pyramid.
++static void make_mvp(float angle, float aspect, float out[16]) {
++    float c = cosf(angle), s = sinf(angle);
++    float tc = cosf(0.4f), ts = sinf(0.4f);
++
++    // Spin around Y, then tilt around X (the same motion as the old shader math).
++    float ry[16]    = {  c, 0,  -s, 0,   0, 1, 0, 0,   s, 0, c, 0,   0, 0, 0, 1 };
++    float rx[16]    = {  1, 0,   0, 0,   0, tc, ts, 0,   0, -ts, tc, 0,   0, 0, 0, 1 };
++    float model[16];
++    mat4_mul(model, rx, ry);                       // model = Rx * Ry
++
++    // View: move the object 6 units in front of the camera.
++    float view[16]  = { 1, 0, 0, 0,   0, 1, 0, 0,   0, 0, 1, 0,   0, 0, 6, 1 };
++
++    // Vulkan projection: f/aspect for x, -f for y (Vulkan's y points down),
++    // and w = z so that the hardware performs the perspective divide.
++    // The -4 offset maps depth into [0,1].
++    float f = 4.0f;
++    float proj[16] = { f / aspect, 0, 0, 0,   0, -f, 0, 0,   0, 0, 1, 1,   0, 0, -4, 0 };
++
++    float pv[16];
++    mat4_mul(pv, proj, view);
++    mat4_mul(out, pv, model);                      // mvp = proj * view * model
++}
++
+ int main(void) {
+     // ---------- Window ----------
+     glfwInit();
+@@ -240,8 +282,8 @@
+     CHECK(vkCreateImageView(dev, &dviewInfo, NULL, &depthView));
+ 
+     // ---------- Pipeline layout ----------
+-    // Push constants (angle and aspect ratio) are read by the vertex shader.
+-    VkPushConstantRange pushRange = { VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(float) };
++    // Push constant: the 4x4 model-view-projection matrix (64 bytes), read by the vertex shader.
++    VkPushConstantRange pushRange = { VK_SHADER_STAGE_VERTEX_BIT, 0, 16 * sizeof(float) };
+     VkPipelineLayoutCreateInfo gfxLayoutInfo = {
+         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+         .pushConstantRangeCount = 1,
+@@ -428,7 +470,8 @@
+         uint32_t imageIndex;
+         vkAcquireNextImageKHR(dev, swapchain, UINT64_MAX, imageAvailable, VK_NULL_HANDLE, &imageIndex);
+ 
+-        float push[2] = { (float)glfwGetTime(), (float)extent.width / (float)extent.height };
++        float mvp[16];
++        make_mvp((float)glfwGetTime(), (float)extent.width / (float)extent.height, mvp);
+ 
+         vkResetCommandBuffer(cmd, 0);
+         VkCommandBufferBeginInfo beginInfo = {
+@@ -437,7 +480,7 @@
+         };
+         vkBeginCommandBuffer(cmd, &beginInfo);
+ 
+-        // Draw the pyramid. The vertex shader rotates it using the push constants.
++        // Draw the pyramid. The vertex shader applies the matrix to each vertex.
+         VkRenderPassBeginInfo rpBegin = {
+             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+             .renderPass = renderPass,
+@@ -448,7 +491,7 @@
+         };
+         vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, gfxPipe);
+-        vkCmdPushConstants(cmd, gfxLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), push);
++        vkCmdPushConstants(cmd, gfxLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(mvp), mvp);
+         vkCmdDraw(cmd, VERTEX_COUNT, 1, 0, 0);
+         vkCmdEndRenderPass(cmd);
+ 
+diff -ruN vulkan_pyramid_vertex/shader.vert vulkan_pyramid_matrix/shader.vert
+--- vulkan_pyramid_vertex/shader.vert	2026-11-24 11:07:05.044344862 +0100
++++ vulkan_pyramid_matrix/shader.vert	2026-11-24 11:14:58.883066371 +0100
+@@ -1,10 +1,9 @@
+ #version 450
+-// VERTEX SHADER: generates the 18 vertices of a pyramid, rotates them and projects them.
+-// Runs once per vertex. The rotation angle and aspect ratio come from push constants.
++// VERTEX SHADER: applies the model-view-projection matrix to each vertex.
++// The matrix is computed on the CPU once per frame and passed as a push constant.
+ 
+ layout(push_constant) uniform Push {
+-    float angle;   // rotation angle in radians, changes every frame
+-    float aspect;  // window width / height
++    mat4 mvp;
+ } pc;
+ 
+ layout(location = 0) out vec4 fragColor;
+@@ -29,23 +28,8 @@
+ void main() {
+     uint i = gl_VertexIndex;
+ 
+-    vec3 p = CORNER[INDEX[i]];
+-
+-    // 1) Spin around the Y axis.
+-    float c = cos(pc.angle), s = sin(pc.angle);
+-    p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+-
+-    // 2) Tilt around the X axis so we look at it slightly from above.
+-    float tc = cos(0.4), ts = sin(0.4);
+-    p = vec3(p.x, tc * p.y - ts * p.z, ts * p.y + tc * p.z);
+-
+-    // 3) Perspective projection. Camera sits 6 units in front of the object,
+-    //    so view depth d = p.z + 6 is always positive.
+-    //    Clip position = (x*f/aspect, -y*f, z, w) with w = d, which the
+-    //    hardware divides by w. Depth z_ndc = (d - 4) / d lies in [0,1] and
+-    //    grows with distance, which the depth test needs.
+-    float d = p.z + 6.0;
+-    float f = 4.0;
+-    gl_Position = vec4(p.x * f / pc.aspect, -p.y * f, d - 4.0, d);
++    // Homogeneous coordinates: a point is (x, y, z, 1). The matrix does the rest,
++    // including the perspective divide that the hardware performs afterwards.
++    gl_Position = pc.mvp * vec4(CORNER[INDEX[i]], 1.0);
+     fragColor   = vec4(FACE_COLOR[i / 3], 1.0);
+ }

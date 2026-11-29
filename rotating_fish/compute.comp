@@ -1,0 +1,39 @@
+#version 450
+
+layout(local_size_x = 32) in;
+
+struct Vertex { vec4 pos; vec4 color; };
+
+layout(set = 0, binding = 0) buffer VerticesOut { Vertex out_v[]; };
+layout(set = 0, binding = 1) readonly buffer VerticesIn { Vertex in_v[]; };
+
+layout(push_constant) uniform Push {
+	float angle;
+	float aspect;
+	uint vertexCount;
+} pc;
+
+const vec3 FACE_COLOR[6] = vec3[](
+	vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0),
+	vec3(1.0, 1.0, 0.0), vec3(1.0, 0.0, 1.0), vec3(0.0, 1.0, 1.0)
+);
+
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= pc.vertexCount) return;
+
+	vec3 p = in_v[i].pos.xyz;
+
+	// Rotation around the y-axis
+	float c = cos(pc.angle), s = sin(pc.angle);
+	p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+
+	// slant
+	// float tc = cos(0.4), ts = sin(0.4);
+	// p = vec3(p.x, tc * p.y - ts * p.z, ts * p.y + tc * p.z);
+
+	float d = p.z + 6.0;
+	float f = 4.0;
+	out_v[i].pos	= vec4(p.x * f / pc.aspect, -p.y * f, d - 4.0, d);
+	out_v[i].color	= vec4(FACE_COLOR[(i / 3) % 6], 1.0);
+}
