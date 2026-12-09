@@ -35,7 +35,7 @@ int main(int argc, char **argv) {
 	int left = (rank > 0) ? rank - 1 : MPI_PROC_NULL;
 	int right = (rank < size - 1) ? rank + 1 : MPI_PROC_NULL;
 
-	MPI_Sendrecv(&grid[1], 1, col_type, left, 0
+	MPI_Sendrecv(&grid[1], 1, col_type, left, 0,
 		&grid[local_M + 1], 1, col_type, right, 0,
 		MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 
