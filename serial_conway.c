@@ -33,6 +33,7 @@ int count_neighbours(const char *board, int x, int y) {
 	return count;
 }
 
+// Conway-rules with rulestring 'B3/S23', corresponding to integer 6152
 char next_cell_state(char current_state, int neighbours) {
 	int alive = (current_state != 0);
 
@@ -45,35 +46,43 @@ char next_cell_state(char current_state, int neighbours) {
 	return 0;
 }
 
+// helper to aid with presentation
 int get_cursor_row(void) {
+	// copy the current terminal configuration from STDIN_FILENO to raw
     struct termios orig, raw;
     if (tcgetattr(STDIN_FILENO, &orig) != 0) {
         return 1;
     }
-
     raw = orig;
-    /* Zeilenpufferung (ICANON) und Echo aus, damit \x1b[29;1R sofort lesbar ist */
+
+	// deactivate row buffering (ICANON) and ECHO to make \x1b[29;1R readable
+	// immediately
     raw.c_lflag &= ~(ICANON | ECHO);
+    // wait for at least one byte
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
-
     if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
         return 1;
     }
 
+	// send the CPR (Cursor Position Report) request to stdout and clear the
+	// output buffer using fflush, the terminal answers with
+	// \x1b[<row>;<column>R over the stdin
     printf("\x1b[6n");
     fflush(stdout);
 
-    char buf[32] = {0};
+	// read out the terminal answer to save the row and column values
+
+	char buf[32] = {0};
     int idx = 0;
     int ch;
-
+    // skip over file contents up to the initiation indicator '\x1b'
     while ((ch = getchar()) != EOF) {
         if (ch == '\x1b') {
             break;
         }
     }
-
+	// write contents of answer into buf
     if (ch != EOF) {
         while (idx < (int)sizeof(buf) - 1 && (ch = getchar()) != EOF) {
             buf[idx++] = (char)ch;
@@ -84,9 +93,10 @@ int get_cursor_row(void) {
         buf[idx] = '\0';
     }
 
-    /* Ursprünglichen Terminalzustand sofort wiederherstellen */
+    // reset the original terminal configuration
     tcsetattr(STDIN_FILENO, TCSANOW, &orig);
 
+	// readout and return row by parsing buf
     int row = 1, col = 0;
     if (sscanf(buf, "[%d;%dR", &row, &col) == 2) {
         return row;
@@ -95,7 +105,7 @@ int get_cursor_row(void) {
 }
 
 void draw_board(const char *board, int step, int start_row) {
-    /* Springt exakt auf die Startzeile unterhalb der Kommandozeile */
+    // moves to the start row and writes the step counter
     printf("\x1b[%d;1HStep: %4d\n", start_row, step);
     for (int y = 0; y < N; y++) {
         for (int x = 0; x < M; x++) {
@@ -110,28 +120,30 @@ int main(void) {
     char current[M * N] = {0};
     char next[M * N] = {0};
 
-    /* Blinker in der Mitte */
+    // blinker in the middle
     current[9 + 10 * M] = 1;
     current[10 + 9 * M] = 1;
     current[10 + 10 * M] = 1;
     current[10 + 11 * M] = 1;
     current[11 + 10 * M] = 1;
 
-    /* Platz für "Step: ..." + N Zeilen Spielfeld schaffen, damit nichts scrollt */
+    // reserve space for the N rows of the board, and one extra for the step
+    // counter by moving the cursor down with printf("\n")
     int total_lines = N + 1;
     for (int i = 0; i < total_lines; i++) {
         printf("\n");
     }
     fflush(stdout);
 
-    /* Hoch auf die erste Zeile des reservierten Bereichs gehen und Zeile abfragen */
+    // move the cursor back up and remember the start row
     printf("\x1b[%dA", total_lines);
     int start_row = get_cursor_row();
 
-    /* Zeilenumbruch während des Zeichnens aus */
+    // deactivate auto-wrapping
     printf("\x1b[?7l");
     fflush(stdout);
 
+	// actual gameplay-loop
     int steps = 20;
     for (int i = 0; i < steps; i++) {
         draw_board(current, i, start_row);
@@ -147,7 +159,7 @@ int main(void) {
         usleep(300000);
     }
 
-    /* Zeilenumbruch wieder an und Cursor sauber unter das Spielfeld setzen */
+    // reactivate auto-wrapping and move cursor to right after the board
     printf("\x1b[?7h\x1b[%d;1H\n", start_row + total_lines);
     fflush(stdout);
     return 0;
