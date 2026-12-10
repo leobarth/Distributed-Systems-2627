@@ -3,6 +3,8 @@
 #include <string.h>
 #include <stdbool.h>
 #include <termios.h>
+#include <mpi.h>
+#include <stdlib.h>
 
 #define M 40
 #define N 20
