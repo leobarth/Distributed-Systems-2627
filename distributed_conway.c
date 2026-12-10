@@ -264,7 +264,7 @@ int main(int argc, char **argv) {
 	free(gathered);
 	free(counts);
 	free(displays);
-	MPI_Type_free(col_type);
+	MPI_Type_free(&col_type);
 	free(current);
 	free(next);
 	MPI_Finalize();
