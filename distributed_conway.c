@@ -1,8 +1,6 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <string.h>
-#include <stdbool.h>
-#include <termios.h>
 #include <mpi.h>
 #include <stdlib.h>
 
@@ -46,7 +44,7 @@ char next_cell_state(char current_state, int neighbours) {
 	return 0;
 }
 
-void exchange_halo(char *grid, int local_M, int h, MPI_Datatype col_type,
+void exchange_halo(char *grid, int local_M, MPI_Datatype col_type,
 	int left, int right, MPI_Comm comm) {
 	MPI_Sendrecv(&grid[1], 1, col_type, left, 0,
 		&grid[local_M + 1], 1, col_type, right, 0,
@@ -55,74 +53,14 @@ void exchange_halo(char *grid, int local_M, int h, MPI_Datatype col_type,
 	MPI_Sendrecv(&grid[local_M], 1, col_type, right, 1,
 		&grid[0], 1, col_type, left, 1,
 		comm, MPI_STATUS_IGNORE);
-
-	(void)h;
 }
 
-// helper to aid with presentation
-int get_cursor_row(void) {
-	// copy the current terminal configuration from STDIN_FILENO to raw
-    struct termios orig, raw;
-    if (tcgetattr(STDIN_FILENO, &orig) != 0) {
-        return 1;
-    }
-    raw = orig;
-
-	// deactivate row buffering (ICANON) and ECHO to make \x1b[29;1R readable
-	// immediately
-    raw.c_lflag &= ~(ICANON | ECHO);
-    // wait for at least one byte
-    raw.c_cc[VMIN] = 1;
-    raw.c_cc[VTIME] = 0;
-    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
-        return 1;
-    }
-
-	// send the CPR (Cursor Position Report) request to stdout and clear the
-	// output buffer using fflush, the terminal answers with
-	// \x1b[<row>;<column>R over the stdin
-    printf("\x1b[6n");
-    fflush(stdout);
-
-	// read out the terminal answer to save the row and column values
-
-	char buf[32] = {0};
-    int idx = 0;
-    int ch;
-    // skip over file contents up to the initiation indicator '\x1b'
-    while ((ch = getchar()) != EOF) {
-        if (ch == '\x1b') {
-            break;
-        }
-    }
-	// write contents of answer into buf
-    if (ch != EOF) {
-        while (idx < (int)sizeof(buf) - 1 && (ch = getchar()) != EOF) {
-            buf[idx++] = (char)ch;
-            if (ch == 'R') {
-                break;
-            }
-        }
-        buf[idx] = '\0';
-    }
-
-    // reset the original terminal configuration
-    tcsetattr(STDIN_FILENO, TCSANOW, &orig);
-
-	// readout and return row by parsing buf
-    int row = 1, col = 0;
-    if (sscanf(buf, "[%d;%dR", &row, &col) == 2) {
-        return row;
-    }
-    return 1;
-}
-
-void draw_board(const char *board, int step, int start_row) {
+void draw_board(const char *board, int step) {
     // moves to the start row and writes the step counter
-    printf("\x1b[%d;1HStep: %4d\n", start_row, step);
+    printf("Step: %4d\n", step);
     for (int y = 0; y < N; y++) {
         for (int x = 0; x < M; x++) {
-            printf("%c", board[x + y * M] ? '#' : ' ');
+            printf("%c", board[x + y * M] ? '#' : '.');
         }
         printf("\n");
     }
@@ -188,26 +126,6 @@ int main(int argc, char **argv) {
 		}
 	}
 
-    // reserve space for the N rows of the board, and one extra for the step
-    // counter by moving the cursor down with printf("\n")
-	int start_row = 1;
-	int total_lines = N + 1;
-
-	if (rank == 0) {
-	    for (int i = 0; i < total_lines; i++) {
-	        printf("\n");
-	    }
-	    fflush(stdout);
-
-	    // move the cursor back up and remember the start row
-	    printf("\x1b[%dA", total_lines);
-	    start_row = get_cursor_row();
-
-	    // deactivate auto-wrapping
-	    printf("\x1b[?7l");
-	    fflush(stdout);
-	}
-
 	// actual gameplay-loop
     int steps = 20;
     for (int i = 0; i < steps; i++) {
@@ -231,11 +149,10 @@ int main(int argc, char **argv) {
         			}
         		}
         	}
-        	draw_board(full_board, i, start_row);
+        	draw_board(full_board, i);
         }
 
-        exchange_halo(current, local_M, N, col_type, left, right,
-        	MPI_COMM_WORLD);
+        exchange_halo(current, local_M, col_type, left, right, MPI_COMM_WORLD);
 
         for (int ly = 0; ly < N; ly++) {
         	for (int lx = 1; lx <= local_M; lx++) {
@@ -252,12 +169,6 @@ int main(int argc, char **argv) {
         	usleep(300000);
         }
     }
-
-	if (rank == 0) {
-	    // reactivate auto-wrapping and move cursor to right after the board
-	    printf("\x1b[?7h\x1b[%d;1H\n", start_row + total_lines);
-	    fflush(stdout);
-	}
 
 	free(local_owned);
 	free(full_board);
