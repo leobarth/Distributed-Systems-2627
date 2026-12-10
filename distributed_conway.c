@@ -24,7 +24,7 @@ int count_neighbours_local(const char *board, int x, int y, int local_M,
 			int ny = y + dy;
 			// check for out-of-bounds conditions
 			if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
-				if (board[nx + ny * M] != 0) {
+				if (board[nx + ny * w] != 0) {
 					count++;
 				}
 			}
@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
     	int gy = init_cells[k][1];
     	if (gx >= col_start && gx < col_start + local_M) {
     		int lx = (gx - col_start) + 1;
-    		current[lx + gy * w] + 1;
+    		current[lx + gy * w] = 1;
     	}
     }
 
@@ -201,7 +201,7 @@ int main(int argc, char **argv) {
 
 	    // move the cursor back up and remember the start row
 	    printf("\x1b[%dA", total_lines);
-	    int start_row = get_cursor_row();
+	    start_row = get_cursor_row();
 
 	    // deactivate auto-wrapping
 	    printf("\x1b[?7l");
@@ -238,7 +238,7 @@ int main(int argc, char **argv) {
         	MPI_COMM_WORLD);
 
         for (int ly = 0; ly < N; ly++) {
-        	for (int lx = 0; lx <= local_M; lx++) {
+        	for (int lx = 1; lx <= local_M; lx++) {
         		int n = count_neighbours_local(current, lx, ly, local_M, N);
         		next[lx + ly * w] = next_cell_state(current[lx + ly * w], n);
         	}
