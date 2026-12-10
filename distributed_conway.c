@@ -129,7 +129,7 @@ void draw_board(const char *board, int step, int start_row) {
     fflush(stdout);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
 	MPI_Init(&argc, &argv);
 
 	int rank, size;
@@ -148,15 +148,17 @@ int main(void) {
 		MPI_Abort(MPI_COMM_WORLD, 1);
 	}
 
-    char current[M * N] = {0};
-    char next[M * N] = {0};
-
-    // blinker in the middle
-    current[9 + 10 * M] = 1;
-    current[10 + 9 * M] = 1;
-    current[10 + 10 * M] = 1;
-    current[10 + 11 * M] = 1;
-    current[11 + 10 * M] = 1;
+    int init_cells[][2] = {
+    	{9, 10}, {10, 9}, {10, 10}, {10, 11}, {11, 10}
+    };
+    for (size_t k = 0; k < sizeof(init_cells) / sizeof(init_cells[0]); k++) {
+    	int gx = init_cells[k][0];
+    	int gy = init_cells[k][1];
+    	if (gx >= col_start && gx < col_start + local_M) {
+    		int lx = (gx - col_start) + 1;
+    		current[lx + gy * w] + 1;
+    	}
+    }
 
 	MPI_Datatype col_type;
 	MPI_Type_vector(N, 1, w, MPI_CHAR, &col_type);
